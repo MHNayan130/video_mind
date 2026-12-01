@@ -3,7 +3,6 @@ import os
 import requests
 from pydub import AudioSegment
 
-WHISPER_MODEL = os.getenv("WHISPER_MODEL","small")
 
 SARVAM_PIECE_SECONDS = 25
 
@@ -20,7 +19,6 @@ _model = None
 
 def load_model():
 
-    global _model
     global _model  
 
     if _model is None: 
@@ -39,6 +37,7 @@ def transcribe_chunk_whisper(chunk_path: str) -> str:
 
 
 def _send_to_sarvam(piece_path: str) -> str:
+
     """Send one ≤30s WAV file to Sarvam and return the English transcript."""
     headers = {"api-subscription-key": SARVAM_API_KEY}
 
@@ -54,7 +53,7 @@ def _send_to_sarvam(piece_path: str) -> str:
         )
 
     if not response.ok:
-        print(f"\n❌ Sarvam returned {response.status_code}")
+        print(f"\n Sarvam returned {response.status_code}")
         print(f"Response body: {response.text}\n")
         response.raise_for_status()
 
@@ -62,10 +61,12 @@ def _send_to_sarvam(piece_path: str) -> str:
 
 
 def transcribe_chunk_sarvam(chunk_path: str) -> str:
+
     """
     Sarvam sync API only accepts ≤30s audio. We split this chunk into
     25-second pieces, send each separately, and join the transcripts.
     """
+
     if not SARVAM_API_KEY:
         raise RuntimeError("SARVAM_API_KEY is not set in environment / .env")
 
@@ -89,16 +90,7 @@ def transcribe_chunk_sarvam(chunk_path: str) -> str:
 
     return full_text.strip()
 
-   
 
-    if _model is None:
-        print(f"loading model ...")
-        _model = whisper.load_model(WHISPER_MODEL)
-        print("whisper model loaded successfully")
-
-    return _model
-
-def transcribe_chunk(chunk_path :str, translate : bool = False) -> str:
 def transcribe_chunk(chunk_path: str, language: str = "english") -> str:
     """
     Route one chunk to Whisper or Sarvam depending on language choice.
@@ -109,34 +101,22 @@ def transcribe_chunk(chunk_path: str, language: str = "english") -> str:
         return transcribe_chunk_sarvam(chunk_path)
     return transcribe_chunk_whisper(chunk_path)
 
-    model = load_model()
 
-    task = "translate" if translate else "transcribe"
 def transcribe_all(chunks: list, language: str = "english") -> str:
 
-    result = model.transcribe(chunk_path , task = task)
     full_transcript = "" 
 
-    return result['text']
     engine = "Sarvam AI" if language.lower() == "hinglish" else "Whisper"
     print(f"Using {engine} for transcription.")
 
-def transcribe_all(chunks : list, translate :bool = False) -> str:
     for i, chunk in enumerate(chunks):  
 
-    full_transcript = ""
         print(f"Transcribing chunk {i + 1}/{len(chunks)}...")
 
-    for i, chunk in enumerate(chunks):
-        print(f"Transcribing chunk {i+1} ")
-        text = transcribe_chunk(chunk, translate= translate)
         text = transcribe_chunk(chunk, language=language)  
 
-        full_transcript += text + " "
         full_transcript += text + " "  
 
-    print("Transcription completed")
     print("Transcription complete.")
 
-    return full_transcript No newline at end of file
     return full_transcript.strip()  
