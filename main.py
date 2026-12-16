@@ -1,65 +1,66 @@
 from dotenv import load_dotenv
 from utils.audio_processor import process_input
 from core.transcriber import transcribe_all
-from core.sammarize import summarize, generate_title
+from core.summarizer import summarize, generate_title
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
 from core.rag_engine import build_rag_chain, ask_question
 
 
 load_dotenv()
 
-def run_pipeline(source :str,language :str = "english") -> dict:
-   print("starting AI Video Assistant")
+def run_pipeline(source :str, language :str = "english") -> dict:
+    print("starting AI Video Assistant")
 
-   chunks = process_input(source)
+    chunks = process_input(source)
 
-   transcript = transcribe_all(chunks, language = language)
-   print("raw transcription (first 300 characters) {transcript[:300]}")
+    original_transcript, transcript = transcribe_all(chunks,language)
+    print(f"raw transcription (first 300 characters ) {original_transcript[:300]}")
 
-   title = generate_title(transcript)
-   summary = summarize(transcript)
-   action_items = extract_action_items(transcript)
-   decisions = extract_key_decisions(transcript)
-   questions = extract_questions(transcript)
+    title = generate_title(transcript)
 
+    summary = summarize(transcript)
 
+    action_item = extract_action_items(transcript)
 
-   rag_chain = build_rag_chain(transcript)
-   return {
+    decisions = extract_key_decisions(transcript)
+    questions = extract_questions(transcript)
+    
+    rag_chain = build_rag_chain(transcript)
+
+    return {
         "title": title,
+        "original_transcript": original_transcript,
         "transcript": transcript,
         "summary": summary,
-        "action_items": action_items,
+        "action_items": action_item,
         "key_decisions": decisions,
         "open_questions": questions,
         "rag_chain": rag_chain,
-    }    
+    }
 
 if __name__ == "__main__":
-
     # CLI entry point
- source= input("Enter YouTube URL or local file path: ").strip()
-language= input("Language (english/hinglish): ").strip() or "english"
+    source = input("Enter YouTube URL or local file path: ").strip()
+    language = input("Language (english/hinglish/bangla): ").strip() or "english"
+    result = run_pipeline(source, language)
 
-result = run_pipeline(source, language)
+    print("\n" + "=" * 60)
+    print(f"📌 Title: {result['title']}")
+    print(f"\n📋 Summary:\n{result['summary']}")
+    print(f"\n✅ Action Items:\n{result['action_items']}")
+    print(f"\n🔑 Key Decisions:\n{result['key_decisions']}")
+    print(f"\n❓ Open Questions:\n{result['open_questions']}")
+    print("=" * 60)
 
-print("\n" + "=" * 60)
-print(f"📌 Title: {result['title']}")
-print(f"\n📋 Summary:\n{result['summary']}")
-print(f"\n✅ Action Items:\n{result['action_items']}")
-print(f"\n🔑 Key Decisions:\n{result['key_decisions']}")
-print(f"\n❓ Open Questions:\n{result['open_questions']}")
-print("=" * 60)
-
-        # Phase 2 - Chat with your meeting via RAG
-print("\n💬 Chat with your meeting (type 'exit' to quit)\n")
-rag_chain = result["rag_chain"]
-while True:
-  question = input("You: ").strip()
-  if question.lower() in ["exit", "quit", "q"]:
+    # Phase 2 — Chat with your meeting via RAG
+    print("\n💬 Chat with your meeting (type 'exit' to quit)\n")
+    rag_chain = result["rag_chain"]
+    while True:
+        question = input("You: ").strip()
+        if question.lower() in ["exit", "quit", "q"]:
             print("👋 Goodbye!")
-            break     
-            if not question:
-             continue
-  answer = ask_question(rag_chain, question)
-  print(f"\n🤖 Assistant: {answer}\n")
+            break
+        if not question:
+            continue
+        answer = ask_question(rag_chain, question)
+        print(f"\n🤖 Assistant: {answer}\n")

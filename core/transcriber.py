@@ -1,122 +1,131 @@
 import whisper
 import os
-import requests
 from pydub import AudioSegment
-
-
-SARVAM_PIECE_SECONDS = 25
+from google import genai
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
 
 
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 
 
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
-SARVAM_STT_TRANSLATE_URL = "https://api.sarvam.ai/speech-to-text-translate"
-SARVAM_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
+GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1"
+GEMINI_TRANSLATE_MODEL = "gemini-3.1-flash-lite"
 
 _model = None
 
 
 def load_model():
 
-    global _model  
+    global _model
 
-    if _model is None: 
+    if _model is None:
         print(f"Loading Whisper model: {WHISPER_MODEL} ...")
-        _model = whisper.load_model(WHISPER_MODEL) 
+        _model = whisper.load_model(WHISPER_MODEL)
         print("Whisper model loaded.")
-    return _model 
+    return _model
 
 
 def transcribe_chunk_whisper(chunk_path: str) -> str:
 
-    model = load_model()  
+    model = load_model()
 
-    result = model.transcribe(chunk_path, task="transcribe")  
-    return result["text"]  
+    result = model.transcribe(chunk_path, task="transcribe")
+    return result["text"]
 
 
-def _send_to_sarvam(piece_path: str) -> str:
+def _send_to_gemini(audio_path: str) -> str:
+    client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"), http_options={"api_version": "v1beta"})
 
-    """Send one ≤30s WAV file to Sarvam and return the English transcript."""
-    headers = {"api-subscription-key": SARVAM_API_KEY}
+    audio_file = client.files.upload(file=audio_path)
 
-    with open(piece_path, "rb") as f:
-        files = {"file": (os.path.basename(piece_path), f, "audio/wav")}
-        data = {"model": SARVAM_MODEL, "with_diarization": "false"}
-        response = requests.post(
-            SARVAM_STT_TRANSLATE_URL,
-            headers=headers,
-            files=files,
-            data=data,
-            timeout=120,
+    try:
+        response = client.interactions.create(
+            model=GEMINI_TRANSCRIBE_MODEL,
+            input=[{"type": "audio", "uri": audio_file.uri, "mime_type": audio_file.mime_type}],
         )
+    finally:
+        client.files.delete(name=audio_file.name)
 
-    if not response.ok:
-        print(f"\n Sarvam returned {response.status_code}")
-        print(f"Response body: {response.text}\n")
-        response.raise_for_status()
-
-    return response.json().get("transcript", "")
+    return response.output_text
 
 
-def transcribe_chunk_sarvam(chunk_path: str) -> str:
-
-    """
-    Sarvam sync API only accepts ≤30s audio. We split this chunk into
-    25-second pieces, send each separately, and join the transcripts.
-    """
-
-    if not SARVAM_API_KEY:
-        raise RuntimeError("SARVAM_API_KEY is not set in environment / .env")
+def transcribe_chunk_gemini(chunk_path: str) -> str:
+    if not os.getenv("GEMINI_API_KEY"):
+        raise RuntimeError("GEMINI_API_KEY is not set in environment / .env")
 
     audio = AudioSegment.from_wav(chunk_path)
-    piece_ms = SARVAM_PIECE_SECONDS * 1000
+    audio = audio.set_channels(1).set_frame_rate(16000)
 
-    full_text = ""
-    total_pieces = (len(audio) + piece_ms - 1) // piece_ms
+    small_path = os.path.join(os.path.dirname(chunk_path), "gemini_upload_16k.wav")
+    audio.export(small_path, format="wav")
 
-    for i, start in enumerate(range(0, len(audio), piece_ms)):
-        piece = audio[start: start + piece_ms]
-        piece_path = f"{chunk_path}_sv_{i}.wav"
-        piece.export(piece_path, format="wav")
+    try:
+        print("  → Sending to Gemini Transcribe ...")
+        return _send_to_gemini(small_path).strip()
+    finally:
+        if os.path.exists(small_path):
+            os.remove(small_path)
 
-        try:
-            print(f"  → Sarvam piece {i + 1}/{total_pieces} ...")
-            full_text += _send_to_sarvam(piece_path) + " "
-        finally:
-            if os.path.exists(piece_path):
-                os.remove(piece_path)
 
-    return full_text.strip()
+def translate_to_english(text: str) -> str:
+    llm = ChatGoogleGenerativeAI(
+        model=GEMINI_TRANSLATE_MODEL,
+        google_api_key=os.getenv("GEMINI_API_KEY"),
+        temperature=0,
+    )
+
+    prompt = ChatPromptTemplate.from_messages([
+        (
+            "system",
+            "Translate this transcript into English. Keep the meaning and every detail. "
+            "If parts are already in English, keep them as they are. "
+            "Return only the English translation, nothing else.",
+        ),
+        ("human", "{text}"),
+    ])
+
+    chain = prompt | llm | StrOutputParser()
+
+    return chain.invoke({"text": text})
 
 
 def transcribe_chunk(chunk_path: str, language: str = "english") -> str:
     """
-    Route one chunk to Whisper or Sarvam depending on language choice.
+    Route one chunk to Whisper or Gemini depending on language choice.
     - english  → Whisper (local model)
-    - hinglish → Sarvam (translates to English while transcribing)
+    - hinglish → Gemini Transcribe (keeps the original language)
+    - bangla   → Gemini Transcribe (keeps the original language)
     """
-    if language.lower() == "hinglish":
-        return transcribe_chunk_sarvam(chunk_path)
+    if language.lower() in ["hinglish", "bangla"]:
+        return transcribe_chunk_gemini(chunk_path)
     return transcribe_chunk_whisper(chunk_path)
 
 
-def transcribe_all(chunks: list, language: str = "english") -> str:
+def transcribe_all(chunks: list, language: str = "english") -> tuple:
+    original_transcript = ""
+    english_transcript = ""
 
-    full_transcript = "" 
+    needs_translation = language.lower() in ["hinglish", "bangla"]
 
-    engine = "Sarvam AI" if language.lower() == "hinglish" else "Whisper"
+    engine = "Gemini Transcribe" if needs_translation else "Whisper"
     print(f"Using {engine} for transcription.")
 
-    for i, chunk in enumerate(chunks):  
+    for i, chunk in enumerate(chunks):
 
         print(f"Transcribing chunk {i + 1}/{len(chunks)}...")
 
-        text = transcribe_chunk(chunk, language=language)  
+        text = transcribe_chunk(chunk, language=language)
 
-        full_transcript += text + " "  
+        original_transcript += text + " "
+
+        if needs_translation:
+            print(f"Translating chunk {i + 1}/{len(chunks)} to English...")
+            text = translate_to_english(text)
+
+        english_transcript += text + " "
 
     print("Transcription complete.")
 
-    return full_transcript.strip()  
+    return original_transcript.strip(), english_transcript.strip()

@@ -1,0 +1,8 @@
+# Theme for app.py — keeps Streamlit's built-in widgets in the same
+# paper / ink / vermilion palette, even when the computer is in dark mode.
+[theme]
+base = "light"
+primaryColor = "#E5482D"
+backgroundColor = "#F3EFE6"
+secondaryBackgroundColor = "#E8E2D5"
+textColor = "#141414"
