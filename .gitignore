@@ -3,3 +3,4 @@
 downloades/
 __pycache__/
 vector_db/
+.claude/
